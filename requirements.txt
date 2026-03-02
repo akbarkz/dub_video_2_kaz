@@ -1,0 +1,10 @@
+ollama==0.6.1
+torch==2.8.0
+torchaudio==2.8.0
+voxcpm==1.5.0
+huggingface_hub==0.36.2
+pydub==0.25.1
+numpy==2.4.2
+soundfile==0.13.1
+demucs==4.0.1
+whisperx==3.8.1

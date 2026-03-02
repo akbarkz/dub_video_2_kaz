@@ -1,0 +1,8 @@
+__pycache__
+.venv/
+separated/
+
+final_kazakh_vocals.wav
+temp_clip.wav
+vocals.json
+.env.local

@@ -1,0 +1,76 @@
+import torch
+import torch._dynamo
+import os
+import gc
+
+# CRITICAL: Hard disable compiler before anything else
+torch._dynamo.config.disable = True
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True,max_split_size_mb:64"
+os.environ["TORCH_COMPILE_DISABLE"] = "1"
+
+import json
+from pydub import AudioSegment
+from tts_eng_to_kazakh import get_eng_to_kaz_tts
+from translate_eng_to_kazakh import translate_to_kaz
+
+# Load the Diarization JSON
+with open("kazakh_vocals.json", "r") as f:
+    data = json.load(f)
+
+# Load the full vocal reference once to get the total duration
+vocal_ref = AudioSegment.from_file("separated/htdemucs/original/vocals.wav")
+full_kazakh_vocal_track = AudioSegment.silent(duration=len(vocal_ref))
+
+print(f"Starting pipeline for {len(data['segments'])} segments...")
+
+for i, segment in enumerate(data['segments']):
+    start_ms = int(segment['start'] * 1000)
+    end_ms = int(segment['end'] * 1000)
+    original_duration_ms = end_ms - start_ms
+    text_in_english = segment['text']
+    text_in_kazakh = segment['text_kazakh']
+    
+    # Extract the small audio snippet for voice cloning
+    # This prevents the model from having to process the whole file as a prompt
+    clip = vocal_ref[start_ms : end_ms]
+    clip.export("temp_clip.wav", format="wav")
+
+    try:
+        # Generate Audio
+        translated_audio = get_eng_to_kaz_tts("temp_clip.wav", text_in_english, text_in_kazakh)
+        
+        kaz_duration = len(translated_audio)
+        print(f"Segment {i}: Original duration {original_duration_ms}ms, Kazakh duration {kaz_duration}ms.")
+        if kaz_duration > original_duration_ms:
+            speed_factor = kaz_duration / original_duration_ms
+            # Only speed up if it's a significant overlap (e.g., > 100ms)
+            if speed_factor > 1.1:
+                print(f"Segment {i}: Speeding up Kazakh by {speed_factor:.2f}x to fit.")
+                translated_audio = translated_audio.speedup(playback_speed=speed_factor)
+        
+        full_kazakh_vocal_track = full_kazakh_vocal_track.overlay(
+            translated_audio, 
+            position=start_ms
+        )
+        
+        print(f"Completed segment {i+1}/{len(data['segments'])}")
+
+    except Exception as e:
+        print(f"Skipping segment {i} due to error: {e}")
+
+    finally:
+        # THE CLEANUP: Force VRAM to clear after every sentence
+        if os.path.exists("temp_clip.wav"):
+            os.remove("temp_clip.wav")
+        
+        if 'translated_audio' in locals():
+            del translated_audio
+            
+        gc.collect()
+        torch.cuda.empty_cache()
+        torch.cuda.ipc_collect()
+
+# 4. Save Final Result
+print("Exporting final vocal track...")
+full_kazakh_vocal_track.export("final_kazakh_vocals.wav", format="wav")
+print("Done! You can now merge final_kazakh_vocals.wav with your background track.")
